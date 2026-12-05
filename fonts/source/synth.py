@@ -215,4 +215,5 @@ Sx['.'] = sit(scale(C['.'], 0.85))
 if __name__ == '__main__':
     print('caps stroke', round(cw), 'script stroke', round(sw), 'xh', xh)
     make_font('Martinez Caps', C, 30, 30, 300, 'MartinezCaps.otf')
+    import build; build.EDGE_SIGMA = 16
     make_font('Lauren Script', Sx, 0, 0, 280, 'LaurenScript.otf')

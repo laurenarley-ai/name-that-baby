@@ -77,6 +77,30 @@ def clean(m):
         if st[i, 4] < 30 and st[i, 4] < 0.2 * st[1:, 4].max(): m[l == i] = 0
     return m > 0
 
+EDGE_SIGMA = 26   # outline smoothing, in supersampled px (~12 font units)
+def smooth_outline(b, sigma=None):
+    """Smooth every outline along its length: irons out wobble without rounding the letter's shape."""
+    sigma = sigma or EDGE_SIGMA
+    cs, hier = cv2.findContours(b.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    if hier is None: return b
+    out = np.zeros(b.shape, np.uint8)
+    def sm(c):
+        p = c[:, 0, :].astype(np.float64)
+        if len(p) < 8 * sigma: return c  # tiny shapes (dots, small counters) stay as they are
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(np.vstack([p, p[:1]]), axis=0).T))]
+        t = np.linspace(0, d[-1], int(d[-1]), endpoint=False)
+        q = np.c_[np.interp(t, d, np.r_[p[:, 0], p[0, 0]]), np.interp(t, d, np.r_[p[:, 1], p[0, 1]])]
+        k = int(3 * sigma); w = np.exp(-0.5 * (np.arange(-k, k + 1) / sigma) ** 2); w /= w.sum()
+        q = np.vstack([q[-k:], q, q[:k]])
+        q = np.c_[np.convolve(q[:, 0], w, 'valid'), np.convolve(q[:, 1], w, 'valid')]
+        return np.round(q).astype(np.int32)[:, None, :]
+    h = hier[0]
+    for i, c in enumerate(cs):          # outer shapes first
+        if h[i][3] < 0: cv2.fillPoly(out, [sm(c)], 1)
+    for i, c in enumerate(cs):          # then punch the counters back out
+        if h[i][3] >= 0: cv2.fillPoly(out, [sm(c)], 0)
+    return out > 0
+
 def trace_raw(m):
     return trace(m, raw=True)
 
@@ -90,6 +114,7 @@ def trace(m, raw=False):
     sub = m[y0-pad:y1+pad+1, x0-pad:x1+pad+1].astype(np.float32)
     big = cv2.resize(sub, None, fx=UP, fy=UP, interpolation=cv2.INTER_CUBIC)
     big = cv2.GaussianBlur(big, (0, 0), UP * 2.0) > 0.5
+    big = smooth_outline(big)
     paths = potrace.Bitmap(~big).trace(turdsize=20, alphamax=1.3, opticurve=True, opttolerance=1.2)
     def P(pt):  # image px -> font units (y up)
         X = (pt.x / UP + x0 - 2*pad) * G
