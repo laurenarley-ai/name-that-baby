@@ -3,7 +3,11 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.boundsPen import BoundsPen
 
-k = np.load('clean.npy'); lab = np.load('lab.npy')
+SRC = {'e1': (np.load('clean.npy'), np.load('lab.npy')), 'e2': (np.load('e2/clean.npy'), np.load('e2/lab.npy'))}
+k, lab = SRC['e1']
+def use(name):
+    global k, lab
+    k, lab = SRC[name]
 
 def refine(word_mask, x, r=3):
     cols = word_mask.sum(0)
@@ -118,11 +122,37 @@ sc = 700 / capH
 make_font('Martinez Caps', [(r1, b1), (r2, b2, {'L': 1.5}), (zip_, bz, {c: 1.4 for c in '1249-'}), (punct, bp_)], sc, 30, 30, 300, 'MartinezCaps.otf')
 
 # ---------- SCRIPT ----------
-lauren = word([3], [388, 470, 530, 597, 670], ['L','a','u','r','','n'])
-bedford = word([44], [306, 345, 439, 489, 515, 562], ['B', '', '', 'f', 'o', '', 'd'])
-ave = word([46], [748, 800], ['', 'v', 'e'])
-bl = baseline_of([lauren[c] for c in 'aurn']); bb = baseline_of([bedford[c] for c in 'Bod']); ba = baseline_of([ave['v']])
+def xh(m, base):  # x-height of a lowercase glyph
+    return base - np.where(m.any(1))[0].min()
+use('e1')
+lauren = word([3], [388, 470, 530, 597, 670], ['L', '', 'u', '', '', ''])
+bedford = word([44], [306, 345, 439, 489, 515, 562], ['B', '', '', 'f', '', '', 'd'])
+ave = word([46], [748, 800], ['', 'v', ''])
+bl = baseline_of([lauren['u']]); bb = baseline_of([bedford['d']]); ba = baseline_of([ave['v']])
 nums = {'1': mask_for([51]), '2': mask_for([53]), '#': mask_for([45]), '.': mask_for([73])}
+xh1 = xh(ave['v'], ba)
+use('e2')
+mart = word([1], [1200, 1300, 1372, 1440, 1490, 1600, 1662], 'Martinez')
+ytop = np.where(mart['M'].any(1))[0].min()
+def largest(m):
+    n, l, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8))
+    return l == (1 + int(np.argmax(st[1:, 4])))
+for c in 'rine':  # drop pieces of the t's long crossbar that float over i/n/e
+    mart[c] = largest(mart[c])
+# she crossed the t over the i instead of dotting it; give the i a dot
+ys, xs = np.where(mart['i']); top = ys.min()
+cx = int(xs[ys < top + 12].mean()) + 4
+yy, xx = np.ogrid[:mart['i'].shape[0], :mart['i'].shape[1]]
+mart['i'] = mart['i'] | ((yy - (top - 28))**2 + (xx - cx)**2 <= 81)
+brook = word([28, 19, 21, 34, 33], [147, 210, 255, 362, 462, 528], ['', '', '', 'o', '', 'l', 'y'])
+brook['o'] = largest(brook['o'])
+bm = baseline_of([mart[c] for c in 'arine']); bk = baseline_of([brook['o']])
+xh2 = np.median([xh(mart[c], bm) for c in 'arne'])
+L = SRC['e1'][0]
 Lh = np.ptp(np.where(lauren['L'].any(1))[0])
 sc2 = 720 / Lh
-make_font('Lauren Script', [(lauren, bl), (bedford, bb), (ave, ba), (nums, bp_)], sc2, 0, 0, 280, 'LaurenScript.otf')
+r = (xh1 / xh2)  # bring envelope-2 letters to envelope-1 size
+use('e1')
+make_font('Lauren Script', [(lauren, bl), (bedford, bb), (ave, ba), (nums, bp_),
+          (mart, bm, {c: r for c in 'Martinez'}), (brook, bk, {c: r for c in 'oly'})],
+          sc2, 0, 0, 280, 'LaurenScript.otf')
