@@ -35,18 +35,38 @@ def word(ids, cuts, chars):
 def baseline_of(masks):
     return int(np.median([np.where(m.any(1))[0].max() for m in masks]))
 
+G = 4          # font units per pixel in the normalized glyph grid
+TOP, BOT = 1100, -400
+BR = TOP // G  # baseline row
+NROWS = (TOP - BOT) // G
+def norm(m, base, scale):
+    """Source mask -> bitmap on a shared grid: G units/px, baseline at row BR, ink starting at x=0."""
+    ys, xs = np.where(m)
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    sub = m[y0:y1+1, x0:x1+1].astype(np.float32)
+    f = scale / G
+    h, w = max(1, round(sub.shape[0]*f)), max(1, round(sub.shape[1]*f))
+    sub = cv2.resize(sub, (w, h), interpolation=cv2.INTER_AREA) > 0.5
+    out = np.zeros((NROWS, w + 2), bool)
+    top_row = BR - round((base - y0) * f)
+    r0, r1 = max(0, top_row), min(NROWS, top_row + h)
+    out[r0:r1, 1:w+1] = sub[r0-top_row:r1-top_row]
+    return out
+
 UP = 4  # supersample before tracing for smoother curves
-def trace(m, baseline, scale):
+def trace(m):
+    m = m.astype(bool)
     ys, xs = np.where(m)
     y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
     pad = 4
+    m = np.pad(m, pad); y0 += pad; y1 += pad; x0 += pad; x1 += pad
     sub = m[y0-pad:y1+pad+1, x0-pad:x1+pad+1].astype(np.float32)
     big = cv2.resize(sub, None, fx=UP, fy=UP, interpolation=cv2.INTER_CUBIC)
     big = cv2.GaussianBlur(big, (0, 0), UP * 0.9) > 0.5
-    paths = potrace.Bitmap(~big).trace(turdsize=40, alphamax=1.1, opticurve=True, opttolerance=0.3)
+    paths = potrace.Bitmap(~big).trace(turdsize=20, alphamax=1.1, opticurve=True, opttolerance=0.3)
     def P(pt):  # image px -> font units (y up)
-        X = (pt.x / UP + x0 - pad) * scale
-        Y = (baseline - (pt.y / UP + y0 - pad)) * scale
+        X = (pt.x / UP + x0 - 2*pad) * G
+        Y = (BR - (pt.y / UP + y0 - 2*pad)) * G
         return (round(X), round(Y))
     contours = []
     for c in paths:
@@ -66,12 +86,16 @@ def draw(contours, pen, dx):
             else: pen.curveTo(*pts)
         pen.closePath()
 
-def make_font(name, groups, scale, lsb, rsb, space, path):
-    glyphs = {}  # char -> contours
+def collect(groups, scale):
+    out = {}
     for g in groups:
         masks, base = g[0], g[1]; mult = g[2] if len(g) > 2 else {}
         for ch, m in masks.items():
-            glyphs[ch] = trace(m, base, scale * mult.get(ch, 1))
+            out[ch] = norm(m, base, scale * mult.get(ch, 1))
+    return out
+
+def make_font(name, bitmaps, lsb, rsb, space, path):
+    glyphs = {ch: trace(b) for ch, b in bitmaps.items()}
     order = ['.notdef', 'space'] + [f'uni{ord(c):04X}' for c in glyphs]
     cmap = {32: 'space', **{ord(c): f'uni{ord(c):04X}' for c in glyphs}}
     charstrings, metrics = {}, {}
@@ -119,7 +143,7 @@ punct = {'#': mask_for([45]), '.': mask_for([73])}
 bp_ = baseline_of([mask_for([51]), mask_for([53])])
 capH = np.median([np.ptp(np.where(r1[c].any(1))[0]) for c in 'TINEZ'])
 sc = 700 / capH
-make_font('Martinez Caps', [(r1, b1), (r2, b2, {'L': 1.5}), (zip_, bz, {c: 1.4 for c in '1249-'}), (punct, bp_)], sc, 30, 30, 300, 'MartinezCaps.otf')
+CAPS = collect([(r1, b1), (r2, b2, {'L': 1.5}), (zip_, bz, {c: 1.4 for c in '1249-'}), (punct, bp_)], sc)
 
 # ---------- SCRIPT ----------
 def xh(m, base):  # x-height of a lowercase glyph
@@ -153,6 +177,9 @@ Lh = np.ptp(np.where(lauren['L'].any(1))[0])
 sc2 = 720 / Lh
 r = (xh1 / xh2)  # bring envelope-2 letters to envelope-1 size
 use('e1')
-make_font('Lauren Script', [(lauren, bl), (bedford, bb), (ave, ba), (nums, bp_),
-          (mart, bm, {c: r for c in 'Martinez'}), (brook, bk, {c: r for c in 'oly'})],
-          sc2, 0, 0, 280, 'LaurenScript.otf')
+SCRIPT = collect([(lauren, bl), (bedford, bb), (ave, ba), (nums, bp_),
+          (mart, bm, {c: r for c in 'Martinez'}), (brook, bk, {c: r for c in 'oly'})], sc2)
+
+if __name__ == '__main__':
+    make_font('Martinez Caps', CAPS, 30, 30, 300, 'MartinezCaps.otf')
+    make_font('Lauren Script', SCRIPT, 0, 0, 280, 'LaurenScript.otf')
