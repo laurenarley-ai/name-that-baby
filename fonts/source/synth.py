@@ -208,8 +208,8 @@ for ch in 'ACDEFGHIJKNOPQRSTUVWXYZ03456789-':
     Sx[ch] = sit(scale(src, target / h))
 for ch in ",'!?":
     src = C[ch]; Sx[ch] = scale(src, 0.85, anchor='keep')
-Sx['.'] = sit(Sx['.'])
-Sx['#'] = sit(Sx['#'])
+Sx['.'] = sit(scale(C['.'], 0.85))
+Sx['.'] = sit(scale(C['.'], 0.85))
 # simple lowercase-from-n trick for 'r'? already have r. done.
 
 if __name__ == '__main__':

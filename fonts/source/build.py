@@ -54,16 +54,43 @@ def norm(m, base, scale):
     return out
 
 UP = 4  # supersample before tracing for smoother curves
-def trace(m):
-    m = m.astype(bool)
+def clean(m):
+    """Remove the paper texture: fill pinholes, close nicks, smooth the outline."""
+    m = m.astype(np.uint8)
+    # fill small background holes (pinholes from the kraft fibres) but keep real counters
+    inv = (1 - m).astype(np.uint8)
+    n, l, st, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        if a < 40 and x > 0 and y > 0: m[l == i] = 1
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, k)            # seal edge nicks
+    # smooth the outline: blur and re-threshold a few times (rounds off paper-grain bumps)
+    f = m.astype(np.float32)
+    for _ in range(3):
+        f = (cv2.GaussianBlur(f, (0, 0), 1.6) > 0.5).astype(np.float32)
+    m = f.astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))  # knock off burrs
+    # drop specks
+    n, l, st, _ = cv2.connectedComponentsWithStats(m)
+    for i in range(1, n):
+        if st[i, 4] < 30 and st[i, 4] < 0.2 * st[1:, 4].max(): m[l == i] = 0
+    return m > 0
+
+def trace_raw(m):
+    return trace(m, raw=True)
+
+def trace(m, raw=False):
+    c = m.astype(bool) if raw else clean(m)
+    m = c if c.sum() > 0.5 * m.sum() else m.astype(bool)
     ys, xs = np.where(m)
     y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
     pad = 4
     m = np.pad(m, pad); y0 += pad; y1 += pad; x0 += pad; x1 += pad
     sub = m[y0-pad:y1+pad+1, x0-pad:x1+pad+1].astype(np.float32)
     big = cv2.resize(sub, None, fx=UP, fy=UP, interpolation=cv2.INTER_CUBIC)
-    big = cv2.GaussianBlur(big, (0, 0), UP * 0.9) > 0.5
-    paths = potrace.Bitmap(~big).trace(turdsize=20, alphamax=1.1, opticurve=True, opttolerance=0.3)
+    big = cv2.GaussianBlur(big, (0, 0), UP * 2.0) > 0.5
+    paths = potrace.Bitmap(~big).trace(turdsize=20, alphamax=1.3, opticurve=True, opttolerance=1.2)
     def P(pt):  # image px -> font units (y up)
         X = (pt.x / UP + x0 - 2*pad) * G
         Y = (BR - (pt.y / UP + y0 - 2*pad)) * G
@@ -95,7 +122,12 @@ def collect(groups, scale):
     return out
 
 def make_font(name, bitmaps, lsb, rsb, space, path):
-    glyphs = {ch: trace(b) for ch, b in bitmaps.items()}
+    glyphs = {}
+    for ch, b in bitmaps.items():
+        g = trace(b)
+        if not g: g = trace_raw(b)
+        if not g: print('skipping empty glyph', repr(ch)); continue
+        glyphs[ch] = g
     order = ['.notdef', 'space'] + [f'uni{ord(c):04X}' for c in glyphs]
     cmap = {32: 'space', **{ord(c): f'uni{ord(c):04X}' for c in glyphs}}
     charstrings, metrics = {}, {}
