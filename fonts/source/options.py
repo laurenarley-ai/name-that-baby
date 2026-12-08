@@ -60,25 +60,29 @@ def layout(masks, gap_units=70):
     ys = np.where(out.any(1))[0]; pad = gap
     return out[max(0, ys.min()-pad):ys.max()+pad]
 
-rows = []
-for key, label, fn in STYLES:
-    strip = layout([fn(Sx[c]) for c in LETTERS])
-    # transparent PNG, black ink, anti-aliased edge
-    a = cv2.GaussianBlur(strip.astype(np.float32), (0, 0), 0.8)
-    rgba = np.zeros(strip.shape + (4,), np.uint8); rgba[..., 3] = (a * 255).astype(np.uint8)
-    cv2.imwrite(f'options/script-abcde-{key}.png', rgba)
-    rows.append((label, strip))
-    print(key, strip.shape)
+def main():
+    rows = []
+    for key, label, fn in STYLES:
+        strip = layout([fn(Sx[c]) for c in LETTERS])
+        # transparent PNG, black ink, anti-aliased edge
+        a = cv2.GaussianBlur(strip.astype(np.float32), (0, 0), 0.8)
+        rgba = np.zeros(strip.shape + (4,), np.uint8); rgba[..., 3] = (a * 255).astype(np.uint8)
+        cv2.imwrite(f'options/script-abcde-{key}.png', rgba)
+        rows.append((label, strip))
+        print(key, strip.shape)
 
-# comparison sheet on white
-W = max(s.shape[1] for _, s in rows) + 60
-sheet = []
-for label, s in rows:
-    band = np.full((s.shape[0] + 70, W, 3), 255, np.uint8)
-    ink = cv2.GaussianBlur(s.astype(np.float32), (0, 0), 0.8)
-    band[70:, 30:30+s.shape[1]] = (255 * (1 - ink[..., None])).astype(np.uint8)
-    cv2.putText(band, label, (30, 50), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (90, 90, 90), 2, cv2.LINE_AA)
-    band[-2:] = 220
-    sheet.append(band)
-sheet = np.vstack(sheet)
-cv2.imwrite('options/compare-abcde.png', cv2.resize(sheet, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
+    # comparison sheet on white
+    W = max(s.shape[1] for _, s in rows) + 60
+    sheet = []
+    for label, s in rows:
+        band = np.full((s.shape[0] + 70, W, 3), 255, np.uint8)
+        ink = cv2.GaussianBlur(s.astype(np.float32), (0, 0), 0.8)
+        band[70:, 30:30+s.shape[1]] = (255 * (1 - ink[..., None])).astype(np.uint8)
+        cv2.putText(band, label, (30, 50), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (90, 90, 90), 2, cv2.LINE_AA)
+        band[-2:] = 220
+        sheet.append(band)
+    sheet = np.vstack(sheet)
+    cv2.imwrite('options/compare-abcde.png', cv2.resize(sheet, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
+
+if __name__ == '__main__':
+    main()
